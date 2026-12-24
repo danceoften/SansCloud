@@ -6,12 +6,17 @@ using System.Text.Json;
 
 internal class Program
 {
+    private const string ConfigFilePath = "config.json";
+    private const string StateFilePath = "sync_state.json";
+
     private static async Task Main(string[] args)
     {
-        AppConfig? config = ConfigurationLoader.Load("config.json");
+        AppConfig? config = File.Exists(ConfigFilePath)
+            ? ConfigurationLoader.Load(ConfigFilePath)
+            : ConfigWizard.Run(ConfigFilePath);
         if (config == null) return;
 
-        DateTime lasttime = StateManager.ReadState("sync_state.json");
+        SyncState syncState = StateManager.ReadState(StateFilePath);
         DateTime syncStartTime = DateTime.UtcNow;
 
         var device = DeviceConnector.FindDevice(config.DeviceName);
@@ -23,7 +28,7 @@ internal class Program
             Console.WriteLine($"[INFO] Connesso a: {device.FriendlyName}");
 
             var synchronizer = new FileSynchronizer(config, device);
-            var syncResult = await synchronizer.Run(lasttime);
+            var syncResult = await synchronizer.Run(syncState, StateFilePath, syncStartTime);
 
             Console.WriteLine("\n--- Riepilogo Sincronizzazione ---");
             Console.WriteLine($"File scaricati:   {syncResult.DownloadedCount}");
@@ -33,9 +38,7 @@ internal class Program
             Console.WriteLine("------------------------------------");
 
             if (syncResult.ErrorCount > 0)
-                Console.WriteLine("[WARN] Esecuzione con errori. Timestamp NON aggiornato.");
-            else
-                StateManager.WriteState("sync_state.json", syncStartTime);
+                Console.WriteLine("[WARN] Esecuzione completata con errori: i checkpoint delle cartelle in errore non sono stati aggiornati.");
 
             Console.WriteLine("[INFO] Disconnesso dal dispositivo.");
         }

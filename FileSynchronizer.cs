@@ -26,166 +26,194 @@ public partial class FileSynchronizer
         _device = device;
     }
 
-    public async Task<SyncResult> Run(DateTime lastSyncTime)
+    public async Task<SyncResult> Run(SyncState syncState, string stateFilePath, DateTime syncStartTime)
     {
         var result = new SyncResult();
         string baseDestinationPath = _config.BaseDestinationPath;
         // Normalizza: rimuove eventuale slash finale per rendere Substring deterministico
         string deviceRootPath = _config.DeviceRootPath.TrimEnd('\\');
 
-        var channel = Channel.CreateBounded<WriteWorkItem>(new BoundedChannelOptions(WriteChannelCapacity)
+        foreach (var folder in _config.ImportantFolders)
         {
-            SingleWriter = true,
-            SingleReader = true,
-            FullMode = BoundedChannelFullMode.Wait
-        });
+            DateTime folderLastSync = StateManager.GetFolderLastSync(syncState, folder);
+            string label = folderLastSync == DateTime.MinValue
+                ? "da zero (nuova cartella)"
+                : $"da {folderLastSync.ToLocalTime()}";
+            Console.WriteLine($"\n--- Scansione cartella: {folder} ({label}) ---");
 
-        Task writerTask = ProcessWriteChannelAsync(channel.Reader, result);
-
-        try
-        {
-            foreach (var folder in _config.ImportantFolders)
+            var channel = Channel.CreateBounded<WriteWorkItem>(new BoundedChannelOptions(WriteChannelCapacity)
             {
-                Console.WriteLine($"\n--- Scansione cartella: {folder} ---");
-                try
+                SingleWriter = true,
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.Wait
+            });
+
+            int folderErrors = 0;
+            bool deviceDisconnected = false;
+
+            Task writerTask = ProcessWriteChannelAsync(channel.Reader, result, () => Interlocked.Increment(ref folderErrors));
+
+            try
+            {
+                string localFolderPath = GetDestinationPath(folder, deviceRootPath, baseDestinationPath);
+                Dictionary<string, long> localFiles = BuildLocalFileIndex(localFolderPath);
+
+                // Enumera solo path stringa: nessun metadato MTP, massima velocità
+                var filePaths = _device.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories);
+
+                foreach (var filePath in filePaths)
                 {
-                    string localFolderPath = GetDestinationPath(folder, deviceRootPath, baseDestinationPath);
-                    Dictionary<string, long> localFiles = BuildLocalFileIndex(localFolderPath);
-
-                    // Enumera solo path stringa: nessun metadato MTP, massima velocità
-                    var filePaths = _device.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories);
-
-                    foreach (var filePath in filePaths)
+                    string relativePath = string.Empty;
+                    try
                     {
-                        string relativePath = string.Empty;
+                        // Salta path invalidi (es. directory restituite come file da MTP dopo disconnessione)
+                        if (string.IsNullOrEmpty(Path.GetFileName(filePath)))
+                            continue;
+
+                        relativePath = GetRelativePath(filePath, deviceRootPath);
+                        string destinationFilePath = Path.Combine(baseDestinationPath, relativePath);
+
+                        // FILTRO 1 (solo nome, zero MTP): se la data nel nome ha ora confronta timestamp completo,
+                        // altrimenti confronta solo .Date per non perdere file con sola data (es. IMG-YYYYMMDD-WAxxxx)
+                        var parsedNameTime = GetTimeFromFileName(filePath);
+                        if (parsedNameTime.HasValue)
+                        {
+                            bool isOlder = parsedNameTime.Value.HasTime
+                                ? parsedNameTime.Value.Time < folderLastSync
+                                : parsedNameTime.Value.Time.Date < folderLastSync.Date;
+                            if (isOlder)
+                                continue;
+                        }
+
+                        // FILTRO 2 (indice locale in memoria): file già presente senza data nel nome → scarta silenziosamente
+                        bool existsLocally = localFiles.TryGetValue(destinationFilePath, out long localLength);
+                        if (!parsedNameTime.HasValue && existsLocally)
+                            continue;
+
+                        // Da qui in poi serve GetFileInfo: recupera metadati MTP solo per i file candidati
+                        var file = _device.GetFileInfo(filePath);
+
+                        // REGOLA 1 fallback: nessuna data nel nome → usa LastWriteTime
+                        if (!parsedNameTime.HasValue && file.LastWriteTime.HasValue)
+                        {
+                            DateTime lwt = DateTime.SpecifyKind(file.LastWriteTime.Value, DateTimeKind.Utc);
+                            if (lwt < folderLastSync)
+                                continue;
+                        }
+
+                        long remoteLength = (long)file.Length;
+                        bool isOverwrite = existsLocally;
+
+                        // REGOLA 2: file esiste con stessa dimensione → skip
+                        if (isOverwrite && localLength == remoteLength)
+                        {
+                            result.IncrementSkipped();
+                            continue;
+                        }
+
+                        DateTime? targetTime = parsedNameTime?.Time;
+
+                        // File grandi (>= 50 MB): streaming diretto su file temporaneo senza passare per la RAM
+                        if (remoteLength >= DirectToDiskThresholdBytes)
+                        {
+                            DownloadDirectlyToDisk(filePath, destinationFilePath, targetTime);
+                            if (isOverwrite)
+                            {
+                                WriteColored($"[OVERWRITE] {relativePath}", ConsoleColor.Yellow);
+                                result.IncrementOverwrite();
+                            }
+                            else
+                            {
+                                WriteColored($"[DOWNLOAD] {relativePath}", ConsoleColor.Green);
+                                result.IncrementDownloaded();
+                            }
+                            continue;
+                        }
+
+                        // File piccoli/medi: lettura MTP pre-allocata sul thread principale (MTP non è thread-safe)
+                        int initialCapacity = remoteLength > 0 && remoteLength <= int.MaxValue
+                            ? (int)remoteLength
+                            : 0;
+                        var memoryStream = new MemoryStream(initialCapacity);
                         try
                         {
-                            // Salta path invalidi (es. directory restituite come file da MTP dopo disconnessione)
-                            if (string.IsNullOrEmpty(Path.GetFileName(filePath)))
-                                continue;
+                            _device.DownloadFile(filePath, memoryStream);
+                            memoryStream.Position = 0;
 
-                            relativePath = GetRelativePath(filePath, deviceRootPath);
-                            string destinationFilePath = Path.Combine(baseDestinationPath, relativePath);
+                            var item = new WriteWorkItem(
+                                destinationFilePath,
+                                relativePath,
+                                memoryStream,
+                                targetTime,
+                                isOverwrite);
 
-                            // FILTRO 1 (solo nome, zero MTP): se la data nel nome ha ora confronta timestamp completo,
-                            // altrimenti confronta solo .Date per non perdere file con sola data (es. IMG-YYYYMMDD-WAxxxx)
-                            var parsedNameTime = GetTimeFromFileName(filePath);
-                            if (parsedNameTime.HasValue)
-                            {
-                                bool isOlder = parsedNameTime.Value.HasTime
-                                    ? parsedNameTime.Value.Time < lastSyncTime
-                                    : parsedNameTime.Value.Time.Date < lastSyncTime.Date;
-                                if (isOlder)
-                                    continue;
-                            }
-
-                            // FILTRO 2 (indice locale in memoria): file già presente senza data nel nome → scarta silenziosamente
-                            bool existsLocally = localFiles.TryGetValue(destinationFilePath, out long localLength);
-                            if (!parsedNameTime.HasValue && existsLocally)
-                                continue;
-
-                            // Da qui in poi serve GetFileInfo: recupera metadati MTP solo per i file candidati
-                            var file = _device.GetFileInfo(filePath);
-
-                            // REGOLA 1 fallback: nessuna data nel nome → usa LastWriteTime
-                            if (!parsedNameTime.HasValue && file.LastWriteTime.HasValue)
-                            {
-                                DateTime lwt = DateTime.SpecifyKind(file.LastWriteTime.Value, DateTimeKind.Utc);
-                                if (lwt < lastSyncTime)
-                                    continue;
-                            }
-
-                            long remoteLength = (long)file.Length;
-                            bool isOverwrite = existsLocally;
-
-                            // REGOLA 2: file esiste con stessa dimensione → skip
-                            if (isOverwrite && localLength == remoteLength)
-                            {
-                                result.IncrementSkipped();
-                                continue;
-                            }
-
-                            DateTime? targetTime = parsedNameTime?.Time;
-
-                            // File grandi (>= 50 MB): streaming diretto su file temporaneo senza passare per la RAM
-                            if (remoteLength >= DirectToDiskThresholdBytes)
-                            {
-                                DownloadDirectlyToDisk(filePath, destinationFilePath, targetTime);
-                                if (isOverwrite)
-                                {
-                                    WriteColored($"[OVERWRITE] {relativePath}", ConsoleColor.Yellow);
-                                    result.IncrementOverwrite();
-                                }
-                                else
-                                {
-                                    WriteColored($"[DOWNLOAD] {relativePath}", ConsoleColor.Green);
-                                    result.IncrementDownloaded();
-                                }
-                                continue;
-                            }
-
-                            // File piccoli/medi: lettura MTP pre-allocata sul thread principale (MTP non è thread-safe)
-                            int initialCapacity = remoteLength > 0 && remoteLength <= int.MaxValue
-                                ? (int)remoteLength
-                                : 0;
-                            var memoryStream = new MemoryStream(initialCapacity);
-                            try
-                            {
-                                _device.DownloadFile(filePath, memoryStream);
-                                memoryStream.Position = 0;
-
-                                var item = new WriteWorkItem(
-                                    destinationFilePath,
-                                    relativePath,
-                                    memoryStream,
-                                    targetTime,
-                                    isOverwrite);
-
-                                await channel.Writer.WriteAsync(item);
-                            }
-                            catch
-                            {
-                                memoryStream.Dispose();
-                                throw;
-                            }
+                            await channel.Writer.WriteAsync(item);
                         }
-                        catch (Exception fileEx)
+                        catch
                         {
-                            if (IsDeviceDisconnected(fileEx))
-                            {
-                                WriteColored("[FATAL] Dispositivo disconnesso durante il trasferimento. Interruzione.", ConsoleColor.Red);
-                                result.IncrementError();
-                                return result;
-                            }
-                            WriteColored($"[ERROR] Fallimento durante la gestione del file {relativePath}. Errore: {fileEx.Message}", ConsoleColor.Red);
-                            result.IncrementError();
+                            memoryStream.Dispose();
+                            throw;
                         }
                     }
-                }
-                catch (Exception ex)
-                {
-                    if (IsDeviceDisconnected(ex))
+                    catch (Exception fileEx)
                     {
-                        WriteColored("[FATAL] Dispositivo disconnesso. Interruzione.", ConsoleColor.Red);
+                        if (IsDeviceDisconnected(fileEx))
+                        {
+                            WriteColored("[FATAL] Dispositivo disconnesso durante il trasferimento. Interruzione.", ConsoleColor.Red);
+                            result.IncrementError();
+                            Interlocked.Increment(ref folderErrors);
+                            deviceDisconnected = true;
+                            break;
+                        }
+                        WriteColored($"[ERROR] Fallimento durante la gestione del file {relativePath}. Errore: {fileEx.Message}", ConsoleColor.Red);
                         result.IncrementError();
-                        return result;
+                        Interlocked.Increment(ref folderErrors);
                     }
-                    WriteColored($"[ERROR] Impossibile accedere alla cartella '{folder}'. Errore: {ex.Message}", ConsoleColor.Red);
-                    result.IncrementError();
                 }
             }
-        }
-        finally
-        {
-            // Flush garantito di tutti i file già scaricati in coda, anche su disconnessione USB
-            channel.Writer.TryComplete();
-            await writerTask;
+            catch (Exception ex)
+            {
+                if (IsDeviceDisconnected(ex))
+                {
+                    WriteColored("[FATAL] Dispositivo disconnesso. Interruzione.", ConsoleColor.Red);
+                    result.IncrementError();
+                    Interlocked.Increment(ref folderErrors);
+                    deviceDisconnected = true;
+                }
+                else
+                {
+                    WriteColored($"[ERROR] Impossibile accedere alla cartella '{folder}'. Errore: {ex.Message}", ConsoleColor.Red);
+                    result.IncrementError();
+                    Interlocked.Increment(ref folderErrors);
+                }
+            }
+            finally
+            {
+                // Flush garantito di tutti i file già scaricati per questa cartella, anche su disconnessione USB
+                channel.Writer.TryComplete();
+                await writerTask;
+            }
+
+            // Checkpoint per cartella: salva subito su disco se completata senza errori
+            if (!deviceDisconnected && Volatile.Read(ref folderErrors) == 0)
+            {
+                syncState.LastSyncByFolder[folder] = syncStartTime;
+                StateManager.WriteState(stateFilePath, syncState);
+                Console.WriteLine($"[INFO] Checkpoint aggiornato per '{folder}': {syncStartTime.ToLocalTime()}");
+            }
+            else if (Volatile.Read(ref folderErrors) > 0)
+            {
+                WriteColored($"[WARN] Errori in '{folder}': checkpoint NON aggiornato.", ConsoleColor.Yellow);
+            }
+
+            if (deviceDisconnected)
+                return result;
         }
 
         return result;
     }
 
-    private async Task ProcessWriteChannelAsync(ChannelReader<WriteWorkItem> reader, SyncResult result)
+    private async Task ProcessWriteChannelAsync(ChannelReader<WriteWorkItem> reader, SyncResult result, Action onError)
     {
         await foreach (var item in reader.ReadAllAsync())
         {
@@ -209,6 +237,7 @@ public partial class FileSynchronizer
             {
                 WriteColored($"[ERROR] Scrittura fallita per {item.DestinationPath}: {writeEx.Message}", ConsoleColor.Red);
                 result.IncrementError();
+                onError();
             }
             finally
             {
@@ -270,13 +299,15 @@ public partial class FileSynchronizer
             Directory.CreateDirectory(dir);
     }
 
-    private static void ApplyFileTimestamps(string filePath, DateTime? targetTime)
+    private static void ApplyFileTimestamps(string filePath, DateTime? fallbackTime)
     {
-        if (!targetTime.HasValue)
+        // Preferisce la data di scatto EXIF/QuickTime; se assente usa la data estratta dal nome file
+        DateTime? effectiveTime = MediaMetadataHelper.TryGetCaptureDate(filePath) ?? fallbackTime;
+        if (!effectiveTime.HasValue)
             return;
 
-        File.SetLastWriteTime(filePath, targetTime.Value);
-        File.SetCreationTime(filePath, targetTime.Value);
+        File.SetLastWriteTime(filePath, effectiveTime.Value);
+        File.SetCreationTime(filePath, effectiveTime.Value);
     }
 
     private static void TryDeleteFile(string path)

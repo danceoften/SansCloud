@@ -4,8 +4,8 @@ Applicazione console C# che sincronizza file da un dispositivo Android (collegat
 
 ## Funzionalità Principali
 
-*   **Sincronizzazione Incrementale:** Confronta ogni file con il timestamp dell'ultima sync salvato in `sync_state.json`.
-*   **Configurazione Esterna:** Tutte le impostazioni sono in `config.json`, nessun valore hardcoded.
+*   **Sincronizzazione Incrementale per Cartella:** Ogni cartella mantiene il proprio timestamp UTC in `LastSyncByFolder` dentro `sync_state.json`. Le nuove cartelle partono automaticamente da zero (`DateTime.MinValue`).
+*   **Configurazione Esterna e Wizard Guidato:** Tutte le impostazioni sono in `config.json`. Se il file non esiste, al primo avvio parte automaticamente il wizard in console (`ConfigWizard`).
 *   **Preservazione della Struttura:** Ricrea l'albero delle cartelle del dispositivo nella destinazione locale.
 *   **Impostazione Intelligente dei Metadati:** Estrae data e ora dal nome del file (es. `IMG_20231027_123000.jpg`) e le usa per impostare la data di creazione e modifica del file di destinazione.
 *   **Logging Colorato:** Output in console con colori distinti per ogni azione (`[DOWNLOAD]` verde, `[OVERWRITE]` giallo). I file scartati silenziosamente non producono output.
@@ -32,8 +32,8 @@ Applicazione console C# che sincronizza file da un dispositivo Android (collegat
     *   File `>= 50 MB`: scaricati direttamente su file `.tmp` su disco (buffer 128 KB), evitando allocazioni in RAM/LOH.
     *   Tutti i file vengono finalizzati in modo atomico (`File.Move` con overwrite) e i contatori/log di `SyncResult` vengono aggiornati in modo thread-safe solo a scrittura riuscita.
     *   In chiusura o su disconnessione USB, il blocco `finally` chiude il channel e attende il flush completo dei file già scaricati.
-6.  **Impostazione Metadati**: Dopo la finalizzazione, vengono impostati `CreationTime` e `LastWriteTime` usando la data estratta dal nome (se disponibile).
-7.  **Salvataggio Stato**: Al termine, il timestamp di avvio della sync viene salvato in `sync_state.json` in formato UTC **solo se `ErrorCount == 0`**. In caso di errori il file rimane invariato, garantendo che la prossima esecuzione riprenda dalla stessa data senza perdere file.
+6.  **Impostazione Metadati**: Dopo la finalizzazione, `MediaMetadataHelper` legge la data di scatto reale dai metadati EXIF (`TagDateTimeOriginal` / `TagDateTimeDigitized` / `IFD0`) o QuickTime (`TagCreated`) tramite `MetadataExtractor`. Se assente, usa la data estratta dal nome del file come fallback per impostare `CreationTime` e `LastWriteTime`.
+7.  **Salvataggio Stato per Cartella**: Al termine di ogni cartella, se non si sono verificati errori (`folderErrors == 0`), il suo checkpoint in `LastSyncByFolder` viene salvato subito in `sync_state.json` con il timestamp di inizio sync (`syncStartTime` UTC). Le cartelle con errori mantengono il timestamp precedente; in caso di disconnessione USB le cartelle già completate restano salvate.
 
 ### Estrazione Data dal Nome File
 
@@ -83,11 +83,15 @@ Apri `config.json` e imposta:
 
 ### 3. Prima Esecuzione
 
-Modifica `sync_state.json` impostando `LastSyncTimestamp` alla data a partire dalla quale vuoi scaricare i file:
+Se `config.json` non esiste, l'app avvia automaticamente il **wizard console** per rilevare il dispositivo MTP e salvare `config.json`. In alternativa puoi copiare `config.example.json` in `config.json` e compilarlo a mano.
+
+Per impostare manualmente la data di partenza di una cartella specifica in `sync_state.json`:
 
 ```json
 {
-  "LastSyncTimestamp": "2024-01-01T00:00:00Z"
+  "LastSyncByFolder": {
+    "\\Memoria interna condivisa\\DCIM\\Camera": "2024-01-01T00:00:00Z"
+  }
 }
 ```
 
@@ -97,10 +101,17 @@ Modifica `sync_state.json` impostando `LastSyncTimestamp` alla data a partire da
 dotnet run
 ```
 
-### 5. Note Operative
+### 5. Creazione eseguibile Windows standalone (`.exe`)
 
-*   Se `sync_state.json` non esiste, vengono scaricati tutti i file (nessun filtro per data).
-*   I file WhatsApp/Telegram con `LastWriteTime` null e senza data nel nome vengono sempre scaricati; dalla seconda esecuzione vengono saltati per Regola 2.
-*   Il timestamp salvato al termine è quello di **inizio** della sync, non di fine, per evitare di perdere file modificati durante l'esecuzione.
-*   Il timestamp viene aggiornato **solo se l'esecuzione è priva di errori** (`ErrorCount == 0`). In caso contrario viene stampato un avviso e `sync_state.json` rimane invariato.
-*   I file con data nel nome precedente all'ultima sync vengono scartati silenziosamente senza chiamate MTP aggiuntive, rendendo le esecuzioni successive molto più veloci.
+```bash
+dotnet publish -p:PublishProfile=win-x64
+```
+
+L'eseguibile singolo self-contained viene generato in `bin\Release\net10.0-windows\win-x64\publish\`.
+
+### 6. Note Operative
+
+*   Se `sync_state.json` non esiste (o una cartella non è ancora presente in `LastSyncByFolder`), quella cartella parte da zero (`DateTime.MinValue`).
+*   I file WhatsApp/Telegram con `LastWriteTime` null e senza data nel nome vengono sempre scaricati; dalla seconda esecuzione vengono saltati per Filtro 2.
+*   Il checkpoint salvato per ogni cartella è il timestamp di **inizio** della sync, aggiornato **solo se quella cartella termina senza errori**.
+*   I file con data nel nome precedente al checkpoint della cartella vengono scartati silenziosamente senza chiamate MTP aggiuntive.

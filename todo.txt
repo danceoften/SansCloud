@@ -45,31 +45,30 @@
 #          Program.Main è puro orchestratore.
 
 ---
-# GRUPPO 6: Miglioramenti Futuri (Complessità: Media)
-# Obiettivo: Arricchire affidabilità, distribuzione, usabilità e funzionalità avanzate.
+# GRUPPO 6: Miglioramenti di Affidabilità, Distribuzione e Usabilità - **COMPLETATO**
 
-- **Checkpoint per cartella in `sync_state.json` (`LastSyncByFolder`)**:
-  - Salvare la data dell'ultima esecuzione riuscita per ogni singola cartella configurata.
-  - Le cartelle già processate mantengono il proprio timestamp; le nuove cartelle aggiunte in `config.json` partono da zero (`DateTime.MinValue`).
-  - Nessuna retrocompatibilità richiesta: inizializzare le cartelle attuali con il valore corrente di `LastSyncTimestamp`, quindi eliminare la chiave globale.
+- **Checkpoint per cartella in `sync_state.json` (`LastSyncByFolder`)**: **COMPLETATO**
+  - Ogni cartella completata senza errori aggiorna subito il proprio timestamp UTC.
+  - Le nuove cartelle non presenti in `LastSyncByFolder` partono da zero (`DateTime.MinValue`).
+  - Chiave globale `LastSyncTimestamp` rimossa (nessuna retrocompatibilità richiesta).
 
-- **Pulizia commit per repository pubblico e `CHANGELOG.md`**:
-  - Escludere dal versionamento i file di configurazione/stato reali (`config.json`, `sync_state.json`).
-  - Aggiungere un file di esempio `config.example.json` con valori segnaposto.
-  - Creare e mantenere `CHANGELOG.md`.
+- **Pulizia commit per repository pubblico e `CHANGELOG.md`**: **COMPLETATO**
+  - `config.json` e `sync_state.json` esclusi da Git; creato `config.example.json` con segnaposto.
+  - Creato `CHANGELOG.md`.
 
-- **Distribuzione come `.exe` scaricabile da internet**:
-  - Configurare publish self-contained / single-file per Windows (`win-x64`) e valutare pipeline di release.
+- **Distribuzione come `.exe` scaricabile da internet**: **COMPLETATO**
+  - Creato profilo di publish `Properties/PublishProfiles/win-x64.pubxml` (single-file self-contained `win-x64`).
 
-- **Wizard console di configurazione al primo avvio**:
-  - Se `config.json` non esiste, avviare una procedura guidata in console (rilevamento dispositivi MTP collegati, scelta `DeviceName`, cartella di destinazione e cartelle da sincronizzare).
+- **Wizard console di configurazione al primo avvio**: **COMPLETATO**
+  - Creato `ConfigWizard.cs`: se `config.json` non esiste, rileva i dispositivi MTP e guida nella creazione della configurazione.
 
-- **Lettura Metadati Interni (EXIF) da Foto/Video**:
-  - **Task**: Integrare la libreria NuGet `MetadataExtractor` per leggere i metadati incorporati.
-  - **Obiettivo**: Accedere a data/ora di scatto originale, dati GPS, modello dispositivo, ISO, apertura.
-  - **Potenziali Sviluppi**:
-    - Usare la data EXIF come fonte più affidabile rispetto al nome del file.
+---
+# GRUPPO 7: Miglioramenti Futuri (Complessità: Media)
+# Obiettivo: Arricchire il programma con funzionalità avanzate basate sui dati interni dei file.
+
+- **Lettura Metadati Interni (EXIF) da Foto/Video**: **COMPLETATO (data di scatto)**
+  - Integrata la libreria NuGet `MetadataExtractor` per impostare `CreationTime`/`LastWriteTime` dalla data EXIF/QuickTime originale (`MediaMetadataHelper.cs`), con fallback alla data nel nome file.
+  - Sviluppi opzionali non ancora attivati:
     - Rinominazione intelligente: `YYYY-MM-DD_HH-MM-SS.jpg` dalla data di scatto.
     - Organizzazione automatica in sottocartelle per anno/mese.
-    - Logging della località o del dispositivo per ogni file scaricato.
-  - **Complessità**: Media. Nuova dipendenza NuGet, espansione della logica post-download.
+    - Logging della località GPS o del modello dispositivo.

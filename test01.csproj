@@ -9,10 +9,12 @@
 
   <ItemGroup>
     <PackageReference Include="MediaDevices" Version="1.10.0" />
+    <PackageReference Include="MetadataExtractor" Version="2.10.0" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="config.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>Never</CopyToPublishDirectory>
     </Content>
   </ItemGroup>
 

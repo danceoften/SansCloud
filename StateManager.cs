@@ -1,56 +1,67 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 
 public static class StateManager
 {
-    public static DateTime ReadState(string filePath)
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+
+    public static SyncState ReadState(string filePath)
     {
         try
         {
-            if (File.Exists(filePath))
+            if (!File.Exists(filePath))
             {
-                string jsonStateString = File.ReadAllText(filePath);
-                var state = JsonSerializer.Deserialize<SyncState>(jsonStateString);
-                if (state != null)
-                {
-                    DateTime ts = state.LastSyncTimestamp.Kind == DateTimeKind.Unspecified
-                        ? DateTime.SpecifyKind(state.LastSyncTimestamp, DateTimeKind.Utc)
-                        : state.LastSyncTimestamp.ToUniversalTime();
-                    Console.WriteLine($"[INFO] Ultima sincronizzazione: {ts.ToLocalTime()}. Ricerca file più recenti.");
-                    return ts;
-                }
-                else
-                {
-                    Console.WriteLine("[WARN] Il file di stato era corrotto. Ricerca di tutti i file.");
-                    return DateTime.MinValue;
-                }
+                Console.WriteLine("[INFO] Nessuno stato precedente trovato. Le cartelle partiranno da zero.");
+                return new SyncState();
             }
-            else
+
+            string jsonStateString = File.ReadAllText(filePath);
+            var raw = JsonSerializer.Deserialize<SyncState>(jsonStateString);
+            if (raw?.LastSyncByFolder == null)
             {
-                Console.WriteLine("[INFO] Nessuna sincronizzazione precedente trovata. Ricerca di tutti i file.");
-                return DateTime.MinValue;
+                Console.WriteLine("[WARN] Il file di stato è vuoto o non valido. Le cartelle partiranno da zero.");
+                return new SyncState();
             }
+
+            var normalized = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (folder, value) in raw.LastSyncByFolder)
+            {
+                DateTime utc = value.Kind == DateTimeKind.Unspecified
+                    ? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+                    : value.ToUniversalTime();
+                normalized[folder] = utc;
+            }
+
+            Console.WriteLine($"[INFO] Stato caricato: {normalized.Count} cartelle tracciate.");
+            return new SyncState { LastSyncByFolder = normalized };
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[WARN] Impossibile leggere lo stato di sincronizzazione. Verranno cercati tutti i file. Errore: {ex.Message}");
-            return DateTime.MinValue;
+            Console.WriteLine($"[WARN] Impossibile leggere lo stato di sincronizzazione. Le cartelle partiranno da zero. Errore: {ex.Message}");
+            return new SyncState();
         }
     }
 
-    public static void WriteState(string filePath, DateTime syncStartTime)
+    public static DateTime GetFolderLastSync(SyncState state, string folder)
+    {
+        if (state.LastSyncByFolder.TryGetValue(folder, out DateTime ts))
+            return ts;
+
+        return DateTime.MinValue;
+    }
+
+    public static void WriteState(string filePath, SyncState state)
     {
         try
         {
-            var newState = new SyncState { LastSyncTimestamp = syncStartTime };
-            string jsonString = JsonSerializer.Serialize(newState, new JsonSerializerOptions { WriteIndented = true });
+            string jsonString = JsonSerializer.Serialize(state, WriteOptions);
             File.WriteAllText(filePath, jsonString);
-            Console.WriteLine($"[INFO] Sincronizzazione completata. Timestamp aggiornato a: {syncStartTime.ToLocalTime()}");
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[FATAL] Impossibile salvare il nuovo stato di sincronizzazione. La prossima esecuzione potrebbe riscaricare dei file. Errore: {ex.Message}");
+            Console.WriteLine($"[FATAL] Impossibile salvare lo stato di sincronizzazione. La prossima esecuzione potrebbe riscaricare dei file. Errore: {ex.Message}");
         }
     }
 }
