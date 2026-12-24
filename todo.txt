@@ -72,3 +72,7 @@
     - Rinominazione intelligente: `YYYY-MM-DD_HH-MM-SS.jpg` dalla data di scatto.
     - Organizzazione automatica in sottocartelle per anno/mese.
     - Logging della località GPS o del modello dispositivo.
+
+- **Documentazione in inglese**:
+  - Tradurre `README.md`, `CHANGELOG.md` e `todo.txt` esclusivamente in inglese.
+  - Aggiungere in fondo a `README.md` una nota che segnali che parti del progetto sono *vibecoded*.
