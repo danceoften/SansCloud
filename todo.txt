@@ -1,78 +1,73 @@
-# TODO List - Ordinato per Complessità (dal più semplice al più complesso)
+# TODO List - Ordered by Complexity (simplest to most complex)
 
 ---
-# GRUPPO 1: Esternalizzazione della Configurazione (Complessità: Bassa) - **COMPLETATO**
-# Obiettivo: Rendere il programma flessibile senza dover ricompilare.
-# Azione: File config.json con DeviceName, BaseDestinationPath, DeviceRootPath, ImportantFolders.
+# GROUP 1: External Configuration (Complexity: Low) - **COMPLETED**
+# Goal: Make the app flexible without recompiling.
+# Action: config.json with DeviceName, BaseDestinationPath, DeviceRootPath, ImportantFolders.
 
 ---
-# GRUPPO 2: Salvataggio dello Stato (Complessità: Bassa-Media) - **COMPLETATO**
-# Obiettivo: Rendere il programma "intelligente", facendogli ricordare l'ultima esecuzione.
-# Azione: File sync_state.json con LastSyncTimestamp in UTC. StateManager gestisce lettura/scrittura
-#          con normalizzazione esplicita a DateTimeKind.Utc per evitare confronti errati.
+# GROUP 2: State Persistence (Complexity: Low-Medium) - **COMPLETED**
+# Goal: Remember the last sync timestamp across runs.
+# Action: sync_state.json with UTC timestamps managed by StateManager (explicit
+#         DateTimeKind.Utc normalization to avoid wrong comparisons).
 
 ---
-# GRUPPO 3: Miglioramenti Funzionali e Diagnostica (Complessità: Bassa-Media) - **COMPLETATO**
-# Obiettivo: Aggiungere logica di base e controlli di qualità.
-# Azione: Log strutturati con prefissi [DOWNLOAD], [SKIP], [OVERWRITE], [ERROR], [INFO].
-#          Output colorato: verde=download, rosso=skip, giallo=overwrite.
-#          Riepilogo finale con contatori scaricati/saltati/errori.
-#          Algoritmo di decisione a 4 regole in ordine di priorità:
-#            Regola 1: data nel nome (o LastWriteTime come fallback) < lastSync → skip
-#            Regola 2: file esiste + stessa dimensione → skip
-#            Regola 3: file esiste + dimensione diversa → overwrite
-#            Regola 4: file non esiste → download
-#          Gestione caso LastWriteTime=null (WhatsApp/Telegram): download cautelativo.
+# GROUP 3: Functional Improvements & Diagnostics (Complexity: Low-Medium) - **COMPLETED**
+# Goal: Add core decision logic and quality checks.
+# Action: Structured logs with [DOWNLOAD], [SKIP], [OVERWRITE], [ERROR], [INFO] prefixes.
+#         Colored console output and final summary counters.
+#         4-rule decision algorithm in priority order:
+#           Rule 1: date in filename (or LastWriteTime fallback) < lastSync -> skip
+#           Rule 2: file exists + same size -> skip
+#           Rule 3: file exists + different size -> overwrite
+#           Rule 4: file does not exist -> download
+#         Handle LastWriteTime=null (WhatsApp/Telegram): cautious download.
 
 ---
-# GRUPPO 4: Ottimizzazione delle Prestazioni e Affidabilità (Complessità: Media-Alta) - **COMPLETATO**
-# Obiettivo: Sovrapporre lettura MTP e scrittura disco, evitare corruzione file e bug su date parziali.
-# Azione:
-#   - Pipeline asincrona con System.Threading.Channels.Channel (capacità 16) al posto del Task.WhenAll bloccante.
-#   - Streaming diretto su disco (.tmp) per file grandi (>= 50 MB), pre-allocazione MemoryStream per file < 50 MB.
-#   - Scrittura atomica (.tmp -> File.Move overwrite) con pulizia del file temporaneo in caso di errore.
-#   - Flush garantito della coda di scrittura anche in caso di disconnessione USB (blocco finally).
-#   - Dispose garantito di MemoryStream in caso di errore su DownloadFile.
-#   - Fix Filtro 1: confronto per sola data (.Date) quando il nome file non contiene l'ora (es. IMG-YYYYMMDD-WAxxxx).
-#   - Contatori thread-safe in SyncResult incrementati solo a scrittura riuscita; lock su WriteColored.
-#   - [GeneratedRegex], cache delle directory create (_createdDirs) e indice locale file/dimensioni per cartella.
+# GROUP 4: Performance & Reliability Optimization (Complexity: Medium-High) - **COMPLETED**
+# Goal: Overlap MTP reads and disk writes, prevent file corruption, fix partial-date bugs.
+# Action:
+#   - Async pipeline using System.Threading.Channels.Channel (capacity 16) replacing blocking Task.WhenAll.
+#   - Direct disk streaming (.tmp) for large files (>= 50 MB), pre-sized MemoryStream for files < 50 MB.
+#   - Atomic writes (.tmp -> File.Move overwrite) with temp-file cleanup on failure.
+#   - Guaranteed flush of queued writes on USB disconnect (finally block).
+#   - Guaranteed MemoryStream disposal on DownloadFile errors.
+#   - Filter 1 fix: compare .Date only when filename has no time (e.g., IMG-YYYYMMDD-WAxxxx).
+#   - Thread-safe counters in SyncResult incremented only after successful write; lock on WriteColored.
+#   - [GeneratedRegex], created-directory cache (_createdDirs), and per-folder local file/size index.
 
 ---
-# GRUPPO 5: Ristrutturazione del Codice (Complessità: Alta) - **COMPLETATO**
-# Obiettivo: Migliorare la struttura, la leggibilità e la testabilità del codice.
-# Azione: Classi separate: FileSynchronizer, ConfigurationLoader, StateManager,
-#          DeviceConnector, AppConfig, SyncState, SyncResult.
-#          Program.Main è puro orchestratore.
+# GROUP 5: Code Refactoring (Complexity: High) - **COMPLETED**
+# Goal: Improve structure, readability, and testability.
+# Action: Separate classes: FileSynchronizer, ConfigurationLoader, StateManager,
+#         DeviceConnector, AppConfig, SyncState, SyncResult.
+#         Program.Main acts strictly as orchestrator.
 
 ---
-# GRUPPO 6: Miglioramenti di Affidabilità, Distribuzione e Usabilità - **COMPLETATO**
+# GROUP 6: Reliability, Distribution & Usability - **COMPLETED**
 
-- **Checkpoint per cartella in `sync_state.json` (`LastSyncByFolder`)**: **COMPLETATO**
-  - Ogni cartella completata senza errori aggiorna subito il proprio timestamp UTC.
-  - Le nuove cartelle non presenti in `LastSyncByFolder` partono da zero (`DateTime.MinValue`).
-  - Chiave globale `LastSyncTimestamp` rimossa (nessuna retrocompatibilità richiesta).
+- **Per-folder checkpoints in `sync_state.json` (`LastSyncByFolder`)**: **COMPLETED**
+  - Each folder completing without errors immediately persists its UTC timestamp.
+  - Newly added folders not yet in `LastSyncByFolder` start from scratch (`DateTime.MinValue`).
+  - Global `LastSyncTimestamp` key removed.
 
-- **Pulizia commit per repository pubblico e `CHANGELOG.md`**: **COMPLETATO**
-  - `config.json` e `sync_state.json` esclusi da Git; creato `config.example.json` con segnaposto.
-  - Creato `CHANGELOG.md`.
+- **Public repo cleanup & `CHANGELOG.md`**: **COMPLETED**
+  - `config.json` and `sync_state.json` excluded from Git; added `config.example.json` template.
+  - Created `CHANGELOG.md`.
 
-- **Distribuzione come `.exe` scaricabile da internet**: **COMPLETATO**
-  - Creato profilo di publish `Properties/PublishProfiles/win-x64.pubxml` (single-file self-contained `win-x64`).
+- **Standalone downloadable `.exe` distribution**: **COMPLETED**
+  - Added `Properties/PublishProfiles/win-x64.pubxml` (single-file self-contained `win-x64`).
 
-- **Wizard console di configurazione al primo avvio**: **COMPLETATO**
-  - Creato `ConfigWizard.cs`: se `config.json` non esiste, rileva i dispositivi MTP e guida nella creazione della configurazione.
+- **Interactive first-run console wizard**: **COMPLETED**
+  - Added `ConfigWizard.cs`: detects MTP devices and creates `config.json` when missing.
 
 ---
-# GRUPPO 7: Miglioramenti Futuri (Complessità: Media)
-# Obiettivo: Arricchire il programma con funzionalità avanzate basate sui dati interni dei file.
+# GROUP 7: Future Enhancements (Complexity: Medium)
+# Goal: Enrich the app with advanced features driven by internal file metadata.
 
-- **Lettura Metadati Interni (EXIF) da Foto/Video**: **COMPLETATO (data di scatto)**
-  - Integrata la libreria NuGet `MetadataExtractor` per impostare `CreationTime`/`LastWriteTime` dalla data EXIF/QuickTime originale (`MediaMetadataHelper.cs`), con fallback alla data nel nome file.
-  - Sviluppi opzionali non ancora attivati:
-    - Rinominazione intelligente: `YYYY-MM-DD_HH-MM-SS.jpg` dalla data di scatto.
-    - Organizzazione automatica in sottocartelle per anno/mese.
-    - Logging della località GPS o del modello dispositivo.
-
-- **Documentazione in inglese**:
-  - Tradurre `README.md`, `CHANGELOG.md` e `todo.txt` esclusivamente in inglese.
-  - Aggiungere in fondo a `README.md` una nota che segnali che parti del progetto sono *vibecoded*.
+- **Internal Metadata (EXIF) Reading from Photos/Videos**: **COMPLETED (capture date)**
+  - Integrated `MetadataExtractor` NuGet package to set `CreationTime`/`LastWriteTime` from original EXIF/QuickTime capture dates (`MediaMetadataHelper.cs`), with filename date fallback.
+  - Optional future enhancements (not yet implemented):
+    - Smart renaming: `YYYY-MM-DD_HH-MM-SS.jpg` from capture date.
+    - Automatic organization into year/month subfolders.
+    - Logging GPS location or camera device model.
