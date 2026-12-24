@@ -1,4 +1,8 @@
-# Sincronizzatore File Android
+<p align="center">
+  <img src="SansCloud.svg" alt="SansCloud — Your files. Your machine." width="640" />
+</p>
+
+# SansCloud — Sincronizzatore File Android
 
 Applicazione console C# che sincronizza file da un dispositivo Android (collegato tramite MTP) a una cartella locale su PC Windows. Scarica solo i file nuovi rispetto all'ultima esecuzione, preserva la struttura delle cartelle e i metadati originali (EXIF/GPS/fotocamera), e imposta le date del filesystem in base alla data di scatto EXIF/QuickTime (o al nome del file come fallback).
 
@@ -62,6 +66,7 @@ Tutti i `DateTime` sono normalizzati a UTC:
 *   `ConfigurationLoader.cs`: Lettura e parsing di `config.json`.
 *   `StateManager.cs`: Lettura e scrittura di `sync_state.json` con normalizzazione UTC.
 *   `DeviceConnector.cs`: Ricerca e connessione al dispositivo Android via MTP.
+*   `SansCloud.svg`, `SansCloud-icon.svg`, `SansCloud.ico`: Banner del repository e icona dell'eseguibile Windows.
 *   `AppConfig.cs`, `SyncState.cs`, `SyncResult.cs`: DTO per configurazione, stato e risultati.
 *   `config.json`: File di configurazione utente (non versionato).
 *   `sync_state.json`: Stato generato automaticamente con l'ultimo timestamp UTC di sync.
