@@ -28,7 +28,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: test01-win-x64
+          name: SansCloud-win-x64
           path: bin/Release/net10.0-windows/win-x64/publish/*
 
       - name: Create GitHub Release
