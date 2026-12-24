@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Renamed `todo.txt` to `TODO.md` and formatted it as GitHub Flavored Markdown with checklists.
 - Translated `README.md`, `CHANGELOG.md`, and `todo.txt` to English only, added Windows-only prerequisite details, and added a note in `README.md` stating that parts of the project were vibecoded.
 
 ## [0.9.0-beta] - 2026-12-24
