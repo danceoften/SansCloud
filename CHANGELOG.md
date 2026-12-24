@@ -13,6 +13,7 @@ Tutte le modifiche rilevanti a questo progetto saranno documentate in questo fil
 - `config.example.json` come template di configurazione privo di dati personali.
 
 ### Changed
+- Progetto, soluzione e artifact CI rinominati in `SansCloud` (`SansCloud.csproj`, `SansCloud.sln`, `SansCloud-win-x64`).
 - `FileSynchronizer`: pipeline asincrona per cartella con `System.Threading.Channels.Channel`, streaming diretto su disco per file `>= 50 MB`, scrittura atomica `.tmp` -> `File.Move`, flush garantito su disconnessione USB, `[GeneratedRegex]`, indice locale per cartella e cache delle directory create.
 - `SyncResult`: contatori thread-safe (`Interlocked` / `Volatile.Read`) aggiornati solo a scrittura completata.
 - `StateManager` / `SyncState`: rimossa la chiave globale `LastSyncTimestamp` in favore di `LastSyncByFolder`.

@@ -1,13 +1,13 @@
 # Sincronizzatore File Android
 
-Applicazione console C# che sincronizza file da un dispositivo Android (collegato tramite MTP) a una cartella locale su PC Windows. Scarica solo i file nuovi rispetto all'ultima esecuzione, preserva la struttura delle cartelle e imposta i metadati del file in base alla data nel nome.
+Applicazione console C# che sincronizza file da un dispositivo Android (collegato tramite MTP) a una cartella locale su PC Windows. Scarica solo i file nuovi rispetto all'ultima esecuzione, preserva la struttura delle cartelle e i metadati originali (EXIF/GPS/fotocamera), e imposta le date del filesystem in base alla data di scatto EXIF/QuickTime (o al nome del file come fallback).
 
 ## Funzionalità Principali
 
 *   **Sincronizzazione Incrementale per Cartella:** Ogni cartella mantiene il proprio timestamp UTC in `LastSyncByFolder` dentro `sync_state.json`. Le nuove cartelle partono automaticamente da zero (`DateTime.MinValue`).
 *   **Configurazione Esterna e Wizard Guidato:** Tutte le impostazioni sono in `config.json`. Se il file non esiste, al primo avvio parte automaticamente il wizard in console (`ConfigWizard`).
 *   **Preservazione della Struttura:** Ricrea l'albero delle cartelle del dispositivo nella destinazione locale.
-*   **Impostazione Intelligente dei Metadati:** Estrae data e ora dal nome del file (es. `IMG_20231027_123000.jpg`) e le usa per impostare la data di creazione e modifica del file di destinazione.
+*   **Impostazione Intelligente e Preservazione dei Metadati:** Copia i file bit per bit senza ricodifica, mantenendo intatti tutti i metadati originali presenti (GPS, modello fotocamera, orientamento, ecc.). Imposta `CreationTime` e `LastWriteTime` dalla data di scatto EXIF/QuickTime (con fallback alla data estratta dal nome del file, es. `IMG_20231027_123000.jpg`).
 *   **Logging Colorato:** Output in console con colori distinti per ogni azione (`[DOWNLOAD]` verde, `[OVERWRITE]` giallo). I file scartati silenziosamente non producono output.
 *   **Scrittura Asincrona con Pipeline:** La lettura da MTP avviene sequenzialmente (vincolo del protocollo), mentre la scrittura su disco gira in parallelo tramite `System.Threading.Channels.Channel` (capacità 16). I file grandi (`>= 50 MB`) vengono scaricati in streaming diretto su disco per non saturare la RAM.
 *   **Scrittura Atomica e Affidabilità USB:** Ogni file viene scritto prima come `.tmp` e poi spostato con `File.Move(..., overwrite: true)`. In caso di disconnessione USB, la coda dei file già scaricati in RAM viene comunque svuotata (`finally`) prima di terminare.
@@ -32,7 +32,7 @@ Applicazione console C# che sincronizza file da un dispositivo Android (collegat
     *   File `>= 50 MB`: scaricati direttamente su file `.tmp` su disco (buffer 128 KB), evitando allocazioni in RAM/LOH.
     *   Tutti i file vengono finalizzati in modo atomico (`File.Move` con overwrite) e i contatori/log di `SyncResult` vengono aggiornati in modo thread-safe solo a scrittura riuscita.
     *   In chiusura o su disconnessione USB, il blocco `finally` chiude il channel e attende il flush completo dei file già scaricati.
-6.  **Impostazione Metadati**: Dopo la finalizzazione, `MediaMetadataHelper` legge la data di scatto reale dai metadati EXIF (`TagDateTimeOriginal` / `TagDateTimeDigitized` / `IFD0`) o QuickTime (`TagCreated`) tramite `MetadataExtractor`. Se assente, usa la data estratta dal nome del file come fallback per impostare `CreationTime` e `LastWriteTime`.
+6.  **Impostazione Metadati**: Poiché i file vengono copiati bit per bit senza ricodifica, tutti i metadati originali (GPS, modello fotocamera, orientamento, ecc.) restano intatti se presenti sul file sorgente *(le immagini ricevute tramite WhatsApp/Telegram possono esserne prive già all'origine)*. Dopo la finalizzazione, `MediaMetadataHelper` legge in sola lettura la data di scatto reale dai metadati EXIF (`TagDateTimeOriginal` / `TagDateTimeDigitized` / `IFD0`) o QuickTime (`TagCreated`) tramite `MetadataExtractor`. Se assente, usa la data estratta dal nome del file come fallback per impostare `CreationTime` e `LastWriteTime`.
 7.  **Salvataggio Stato per Cartella**: Al termine di ogni cartella, se non si sono verificati errori (`folderErrors == 0`), il suo checkpoint in `LastSyncByFolder` viene salvato subito in `sync_state.json` con il timestamp di inizio sync (`syncStartTime` UTC). Le cartelle con errori mantengono il timestamp precedente; in caso di disconnessione USB le cartelle già completate restano salvate.
 
 ### Estrazione Data dal Nome File
@@ -56,7 +56,9 @@ Tutti i `DateTime` sono normalizzati a UTC:
 ## Struttura del Progetto
 
 *   `Program.cs`: Punto di ingresso `async`. Orchestra il flusso: carica config, legge stato, connette dispositivo, avvia sync, salva stato.
-*   `FileSynchronizer.cs`: Cuore del programma. Scansione cartelle, algoritmo di decisione a 4 regole, batching asincrono della scrittura.
+*   `FileSynchronizer.cs`: Cuore del programma. Scansione cartelle, algoritmo di decisione a 4 regole, pipeline asincrona di scrittura.
+*   `MediaMetadataHelper.cs`: Lettura della data di scatto originale da metadati EXIF/QuickTime tramite `MetadataExtractor`.
+*   `ConfigWizard.cs`: Wizard console guidato per creare `config.json` al primo avvio.
 *   `ConfigurationLoader.cs`: Lettura e parsing di `config.json`.
 *   `StateManager.cs`: Lettura e scrittura di `sync_state.json` con normalizzazione UTC.
 *   `DeviceConnector.cs`: Ricerca e connessione al dispositivo Android via MTP.
