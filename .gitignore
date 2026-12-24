@@ -1,0 +1,42 @@
+## C#
+
+# Visual Studio Code
+.vscode/
+
+# User-specific files
+*.rsuser
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+
+# Build results
+[Bb]in/*
+[Oo]bj/*
+
+# Rider
+.idea/
+
+# Mac
+.DS_Store
+
+# Packages
+packages/
+*.nupkg
+
+# Logs
+*.log
+
+# Test Results
+TestResults/
+
+# Environment files
+.env
+
+# Secrets
+secrets.json
+appsettings.Development.json
+
+# Local runtime configuration & state
+config.json
+sync_state.json

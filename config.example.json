@@ -1,0 +1,10 @@
+{
+  "DeviceName": "YOUR_ANDROID_DEVICE_NAME",
+  "BaseDestinationPath": "C:\\path\\to\\destination",
+  "DeviceRootPath": "\\Internal shared storage\\",
+  "ImportantFolders": [
+    "\\Internal shared storage\\DCIM\\Camera",
+    "\\Internal shared storage\\Android\\media\\com.whatsapp\\WhatsApp\\Media\\WhatsApp Images",
+    "\\Internal shared storage\\Android\\media\\com.whatsapp\\WhatsApp\\Media\\WhatsApp Video"
+  ]
+}
